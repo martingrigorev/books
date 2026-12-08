@@ -27,6 +27,7 @@ import {
 } from './server/auth.ts';
 import { parseFb2Buffer, parseMobiBuffer, parsePdfBuffer } from './server/ebookParsers.ts';
 import { buildEpubBuffer, parseEpubBuffer } from './server/epubUtils.ts';
+import { cleanMetadataDescription, cleanSingleLineMetadata } from './server/textUtils.ts';
 import {
   renderOpdsAcquisitionFeed,
   renderOpdsNavigationList,
@@ -378,6 +379,7 @@ async function startServer() {
       '.jpeg': 'image/jpeg',
       '.png': 'image/png',
       '.webp': 'image/webp',
+      '.gif': 'image/gif',
       '.ttf': 'font/ttf',
       '.otf': 'font/otf',
       '.woff': 'font/woff',
@@ -606,17 +608,22 @@ async function startServer() {
 
     const updated: Book = {
       ...existing,
-      title: body.title !== undefined ? body.title : existing.title,
-      subtitle: body.subtitle !== undefined ? body.subtitle : existing.subtitle,
-      author: body.author !== undefined ? body.author : existing.author,
-      description: body.description !== undefined ? body.description : existing.description,
+      title: body.title !== undefined ? cleanSingleLineMetadata(body.title) || existing.title : existing.title,
+      subtitle: body.subtitle !== undefined ? cleanSingleLineMetadata(body.subtitle) || undefined : existing.subtitle,
+      author: body.author !== undefined ? cleanSingleLineMetadata(body.author) || existing.author : existing.author,
+      description:
+        body.description !== undefined ? cleanMetadataDescription(body.description) : existing.description,
       language: body.language !== undefined ? body.language : existing.language,
-      publisher: body.publisher !== undefined ? body.publisher : existing.publisher,
+      publisher:
+        body.publisher !== undefined ? cleanSingleLineMetadata(body.publisher) || undefined : existing.publisher,
       publishedYear: body.publishedYear !== undefined ? body.publishedYear : existing.publishedYear,
       isbn: body.isbn !== undefined ? body.isbn : existing.isbn,
-      series: body.series !== undefined ? body.series : existing.series,
+      series: body.series !== undefined ? cleanSingleLineMetadata(body.series) || undefined : existing.series,
       seriesIndex: body.seriesIndex !== undefined ? body.seriesIndex : existing.seriesIndex,
-      tags: body.tags !== undefined ? body.tags : existing.tags,
+      tags:
+        body.tags !== undefined
+          ? body.tags.map((tag) => cleanSingleLineMetadata(tag)).filter(Boolean)
+          : existing.tags,
       collectionIds: body.collectionIds !== undefined ? body.collectionIds : existing.collectionIds,
       coverAccent: body.coverAccent !== undefined ? body.coverAccent : existing.coverAccent,
       coverUrl: nextCoverUrl,
@@ -707,17 +714,22 @@ async function startServer() {
     res.send(epubBuffer);
   });
 
-  function stripHtmlTags(raw?: string): string | undefined {
-    if (!raw) return undefined;
-    return raw
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#39;|&apos;/gi, "'")
-      .replace(/\s+/g, ' ')
-      .trim();
+  async function fetchCoverAsDataUri(imageUrl: string, timeoutMs = 3500): Promise<string | undefined> {
+    try {
+      const resp = await fetch(imageUrl, {
+        headers: { 'User-Agent': 'BooksApp/1.0' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!resp.ok) return undefined;
+      const contentType = resp.headers.get('content-type') || 'image/jpeg';
+      if (!contentType.toLowerCase().startsWith('image/')) return undefined;
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length < 250 || buf.length > 1024 * 1024) return undefined;
+      return `data:${contentType.split(';')[0]};base64,${buf.toString('base64')}`;
+    } catch {
+      return undefined;
+    }
   }
 
   app.get('/api/metadata/search', requireAuth, async (req, res) => {
@@ -727,7 +739,9 @@ async function startServer() {
       return;
     }
 
-    const fetchOpenLibrary = async (): Promise<InternetMetadataResult[]> => {
+    type SearchCandidate = InternetMetadataResult & { thumbUrl?: string };
+
+    const fetchOpenLibrary = async (): Promise<SearchCandidate[]> => {
       const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=6&fields=key,title,author_name,first_publish_year,publisher,isbn,language,cover_i,subject`;
       const response = await fetch(url, {
         headers: { 'User-Agent': 'BooksApp/1.0' },
@@ -749,18 +763,26 @@ async function startServer() {
       };
       return (data.docs || []).map((doc) => ({
         key: `ol:${doc.key}`,
-        title: doc.title || q,
-        author: doc.author_name?.[0] || 'Unknown Author',
+        title: cleanSingleLineMetadata(doc.title) || q,
+        author: cleanSingleLineMetadata(doc.author_name?.[0]) || 'Unknown Author',
         publishedYear: doc.first_publish_year ? String(doc.first_publish_year) : undefined,
-        publisher: doc.publisher?.[0],
+        publisher: cleanSingleLineMetadata(doc.publisher?.[0]) || undefined,
         isbn: doc.isbn?.[0],
         language: doc.language?.[0]?.slice(0, 2) || 'en',
-        coverUrl: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg` : undefined,
-        subjects: doc.subject?.slice(0, 4),
+        coverUrl: doc.cover_i
+          ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg?default=false`
+          : undefined,
+        thumbUrl: doc.cover_i
+          ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg?default=false`
+          : undefined,
+        subjects: doc.subject
+          ?.slice(0, 4)
+          .map((s) => cleanSingleLineMetadata(s))
+          .filter(Boolean),
       }));
     };
 
-    const fetchAppleBooks = async (): Promise<InternetMetadataResult[]> => {
+    const fetchAppleBooks = async (): Promise<SearchCandidate[]> => {
       const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=ebook&limit=6`;
       const response = await fetch(url, {
         headers: { 'User-Agent': 'BooksApp/1.0' },
@@ -782,14 +804,19 @@ async function startServer() {
         .filter((item) => item.trackName)
         .map((item) => ({
           key: `apple:${item.trackId || item.trackName}`,
-          title: item.trackName || q,
-          author: item.artistName || 'Unknown Author',
+          title: cleanSingleLineMetadata(item.trackName) || q,
+          author: cleanSingleLineMetadata(item.artistName) || 'Unknown Author',
           publishedYear: item.releaseDate ? item.releaseDate.slice(0, 4) : undefined,
-          description: stripHtmlTags(item.description),
+          description: cleanMetadataDescription(item.description) || undefined,
           coverUrl: item.artworkUrl100
             ? item.artworkUrl100.replace('100x100bb', '600x600bb')
             : undefined,
-          subjects: item.genres?.filter((g) => g.toLowerCase() !== 'books').slice(0, 4),
+          thumbUrl: item.artworkUrl100 || undefined,
+          subjects: item.genres
+            ?.filter((g) => g.toLowerCase() !== 'books')
+            .slice(0, 4)
+            .map((s) => cleanSingleLineMetadata(s))
+            .filter(Boolean),
         }));
     };
 
@@ -803,7 +830,7 @@ async function startServer() {
       const olResults = olSettled.status === 'fulfilled' ? olSettled.value : [];
       const bothFailed = appleSettled.status === 'rejected' && olSettled.status === 'rejected';
 
-      const merged: InternetMetadataResult[] = [];
+      const merged: SearchCandidate[] = [];
       const seen = new Set<string>();
       for (const item of [...appleResults, ...olResults]) {
         const sig = `${item.title.toLowerCase().trim()}|${item.author.toLowerCase().trim()}`;
@@ -812,7 +839,21 @@ async function startServer() {
         merged.push(item);
       }
 
-      res.json({ results: merged.slice(0, 10), offline: bothFailed });
+      const top = merged.slice(0, 10);
+      const withThumbs = await Promise.all(
+        top.map(async ({ thumbUrl, ...item }) => {
+          const previewSource = thumbUrl || item.coverUrl;
+          if (!previewSource) return item;
+          const previewDataUrl = await fetchCoverAsDataUri(previewSource, 3500);
+          return {
+            ...item,
+            coverUrl: previewDataUrl ? item.coverUrl : undefined,
+            previewDataUrl,
+          };
+        })
+      );
+
+      res.json({ results: withThumbs, offline: bothFailed });
     } catch {
       res.json({ results: [], offline: true });
     }
@@ -825,45 +866,60 @@ async function startServer() {
       res.status(404).json({ error: 'Book not found' });
       return;
     }
-    const { url } = req.body as { url?: string };
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(String(url || ''));
-    } catch {
-      res.status(400).json({ error: 'Invalid cover URL' });
-      return;
+    const { url, fallbackBase64 } = req.body as { url?: string; fallbackBase64?: string };
+    let parsedUrl: URL | null = null;
+    if (url) {
+      try {
+        parsedUrl = new URL(String(url));
+      } catch {
+        parsedUrl = null;
+      }
     }
+
     const isAllowedHost =
-      parsedUrl.hostname === 'covers.openlibrary.org' ||
-      /^is\d+-ssl\.mzstatic\.com$/i.test(parsedUrl.hostname);
-    if (parsedUrl.protocol !== 'https:' || !isAllowedHost) {
-      res.status(400).json({ error: 'Cover URL host is not allowed' });
+      parsedUrl &&
+      parsedUrl.protocol === 'https:' &&
+      (parsedUrl.hostname === 'covers.openlibrary.org' ||
+        /^is\d+-ssl\.mzstatic\.com$/i.test(parsedUrl.hostname) ||
+        /^[a-z0-9.-]+\.archive\.org$/i.test(parsedUrl.hostname));
+
+    let buf: Buffer | null = null;
+    if (isAllowedHost && parsedUrl) {
+      try {
+        const resp = await fetch(parsedUrl.toString(), {
+          headers: { 'User-Agent': 'BooksApp/1.0' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(9000),
+        });
+        if (resp.ok) {
+          const arrBuf = await resp.arrayBuffer();
+          const candidate = Buffer.from(arrBuf);
+          if (candidate.length > 250 && candidate.length <= 10 * 1024 * 1024) {
+            buf = candidate;
+          }
+        }
+      } catch {
+        // Fall through to fallbackBase64 if supplied
+      }
+    }
+
+    if (!buf && fallbackBase64) {
+      const parsedFallback = parseCollectionCoverImage(fallbackBase64);
+      if (parsedFallback) {
+        buf = parsedFallback.buffer;
+      }
+    }
+
+    if (!buf) {
+      res.status(400).json({ error: 'Could not download remote cover' });
       return;
     }
 
-    try {
-      const resp = await fetch(parsedUrl.toString(), {
-        headers: { 'User-Agent': 'BooksApp/1.0' },
-        signal: AbortSignal.timeout(9000),
-      });
-      if (!resp.ok) {
-        res.status(400).json({ error: 'Could not download remote cover' });
-        return;
-      }
-      const arrBuf = await resp.arrayBuffer();
-      const buf = Buffer.from(arrBuf);
-      if (buf.length === 0 || buf.length > 10 * 1024 * 1024) {
-        res.status(400).json({ error: 'Remote cover empty or too large' });
-        return;
-      }
-      const saved = saveUploadedFile(`${snapshot.books[index].id}-cover-${Date.now()}.jpg`, buf);
-      snapshot.books[index].coverUrl = `/api/files/${saved}`;
-      snapshot.books[index].updatedAt = new Date().toISOString();
-      saveSnapshot(snapshot);
-      res.json({ book: snapshot.books[index] });
-    } catch {
-      res.status(500).json({ error: 'Failed to import remote cover' });
-    }
+    const saved = saveUploadedFile(`${snapshot.books[index].id}-cover-${Date.now()}.jpg`, buf);
+    snapshot.books[index].coverUrl = `/api/files/${saved}`;
+    snapshot.books[index].updatedAt = new Date().toISOString();
+    saveSnapshot(snapshot);
+    res.json({ book: snapshot.books[index] });
   });
 
   // =========================================================================
@@ -1021,12 +1077,13 @@ async function startServer() {
   // Collections
   // =========================================================================
   function parseCollectionCoverImage(dataUri: string): { buffer: Buffer; ext: string } | null {
-    const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(dataUri.trim());
+    const match = /^data:image\/(png|jpeg|jpg|webp|gif)(?:;[^;,]+)*;base64,([\s\S]+)$/i.exec(dataUri.trim());
     if (!match) return null;
     const rawExt = match[1].toLowerCase();
     const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
-    const buffer = Buffer.from(match[2], 'base64');
-    if (buffer.length === 0 || buffer.length > 8 * 1024 * 1024) return null;
+    const cleanB64 = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(cleanB64, 'base64');
+    if (buffer.length === 0 || buffer.length > 12 * 1024 * 1024) return null;
     return { buffer, ext };
   }
 

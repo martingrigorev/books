@@ -1,5 +1,7 @@
 export type BookFormat = 'EPUB' | 'FB2' | 'MOBI' | 'PDF';
 
+export type AppTheme = 'light' | 'dark' | 'sepia';
+
 export type ReadingStatus = 'unread' | 'reading' | 'finished';
 
 export type UserRole = 'admin' | 'user';
@@ -160,5 +162,6 @@ export interface InternetMetadataResult {
   language?: string;
   description?: string;
   coverUrl?: string;
+  previewDataUrl?: string;
   subjects?: string[];
 }

@@ -18,7 +18,8 @@ import type {
   ReadingProgress,
   ReadingStatus,
 } from '../types.ts';
-import { formatBytes, formatDuration, formatShortDate } from '../utils/format.ts';
+import { getClientAuthToken } from '../utils/authToken.ts';
+import { cleanMetadataText, formatBytes, formatDuration, formatShortDate } from '../utils/format.ts';
 import { BookCover } from './BookCover.tsx';
 
 interface BookDetailModalProps {
@@ -28,7 +29,7 @@ interface BookDetailModalProps {
   onClose: () => void;
   onReadNow: (book: Book) => void;
   onSaveMetadata: (bookId: string, updates: Partial<Book> & { coverBase64?: string }) => Promise<void>;
-  onImportCoverUrl: (bookId: string, url: string) => Promise<void>;
+  onImportCoverUrl: (bookId: string, url: string, fallbackBase64?: string) => Promise<void>;
   onUpdateProgress: (bookId: string, percentage: number, status?: ReadingStatus) => Promise<void>;
   onDeleteBook: (bookId: string) => Promise<void>;
   lang: LanguageCode;
@@ -60,7 +61,7 @@ export function BookDetailModal({
   const [isbn, setIsbn] = useState(book.isbn || '');
   const [language, setLanguage] = useState(book.language || 'en');
   const [tagsText, setTagsText] = useState(book.tags.join(', '));
-  const [description, setDescription] = useState(book.description);
+  const [description, setDescription] = useState(() => cleanMetadataText(book.description));
   const [coverBase64, setCoverBase64] = useState<string | undefined>(undefined);
   const [previewCoverUrl, setPreviewCoverUrl] = useState<string>(book.coverUrl);
   const [saving, setSaving] = useState(false);
@@ -75,7 +76,10 @@ export function BookDetailModal({
   const [searchingOnline, setSearchingOnline] = useState(false);
   const [searchFeedback, setSearchFeedback] = useState<'none' | 'empty' | 'error'>('none');
   const [appliedKey, setAppliedKey] = useState<string | null>(null);
-  const [pendingRemoteCover, setPendingRemoteCover] = useState<string | undefined>(undefined);
+  const [pendingRemoteCover, setPendingRemoteCover] = useState<{
+    url?: string;
+    fallbackBase64?: string;
+  } | null>(null);
 
   const pct = progress?.percentage || 0;
 
@@ -86,7 +90,7 @@ export function BookDetailModal({
       const result = String(reader.result || '');
       setCoverBase64(result);
       setPreviewCoverUrl(result);
-      setPendingRemoteCover(undefined);
+      setPendingRemoteCover(null);
     };
     reader.readAsDataURL(file);
   };
@@ -96,9 +100,13 @@ export function BookDetailModal({
     setSearchingOnline(true);
     setSearchFeedback('none');
     try {
+      const headers: Record<string, string> = { 'X-Requested-With': 'BooksApp' };
+      const token = getClientAuthToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+
       const res = await fetch(`/api/metadata/search?q=${encodeURIComponent(onlineQuery.trim())}`, {
         credentials: 'include',
-        headers: { 'X-Requested-With': 'BooksApp' },
+        headers,
       });
       if (!res.ok) {
         setOnlineResults([]);
@@ -120,19 +128,23 @@ export function BookDetailModal({
   };
 
   const handleApplyOnlineResult = (item: InternetMetadataResult) => {
-    if (item.title) setTitle(item.title);
-    if (item.author) setAuthor(item.author);
-    if (item.publisher) setPublisher(item.publisher);
+    if (item.title) setTitle(cleanMetadataText(item.title));
+    if (item.author) setAuthor(cleanMetadataText(item.author));
+    if (item.publisher) setPublisher(cleanMetadataText(item.publisher));
     if (item.publishedYear) setPublishedYear(item.publishedYear);
     if (item.isbn) setIsbn(item.isbn);
     if (item.language) setLanguage(item.language);
-    if (item.description) setDescription(item.description);
+    if (item.description) setDescription(cleanMetadataText(item.description));
     if (item.subjects && item.subjects.length > 0) {
       setTagsText(item.subjects.join(', '));
     }
-    if (item.coverUrl) {
-      setPreviewCoverUrl(item.coverUrl);
-      setPendingRemoteCover(item.coverUrl);
+    const displayImg = item.previewDataUrl || item.coverUrl;
+    if (displayImg) {
+      setPreviewCoverUrl(displayImg);
+      setPendingRemoteCover({
+        url: item.coverUrl,
+        fallbackBase64: item.previewDataUrl,
+      });
       setCoverBase64(undefined);
     }
     setAppliedKey(item.key);
@@ -156,12 +168,16 @@ export function BookDetailModal({
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean),
-        description: description.trim(),
+        description: cleanMetadataText(description),
         coverBase64,
       });
-      if (pendingRemoteCover) {
-        await onImportCoverUrl(book.id, pendingRemoteCover);
-        setPendingRemoteCover(undefined);
+      if (pendingRemoteCover && (pendingRemoteCover.url || pendingRemoteCover.fallbackBase64)) {
+        await onImportCoverUrl(
+          book.id,
+          pendingRemoteCover.url || '',
+          pendingRemoteCover.fallbackBase64
+        );
+        setPendingRemoteCover(null);
       }
       setActiveTab('overview');
     } finally {
@@ -318,8 +334,8 @@ export function BookDetailModal({
                   </div>
                 </div>
 
-                <p className="text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
-                  {book.description}
+                <p className="text-sm leading-relaxed text-neutral-600 dark:text-neutral-300 whitespace-pre-line">
+                  {cleanMetadataText(book.description)}
                 </p>
 
                 {book.tags.length > 0 && (
@@ -483,16 +499,16 @@ export function BookDetailModal({
                           className="flex items-center gap-3 p-2.5 rounded-lg bg-white dark:bg-[#1E1E1E] border border-neutral-200 dark:border-neutral-800"
                         >
                           <div className="w-10 h-14 rounded overflow-hidden bg-neutral-100 dark:bg-neutral-800 shrink-0">
-                            {res.coverUrl ? (
+                            {res.previewDataUrl || res.coverUrl ? (
                               <img
-                                src={res.coverUrl}
+                                src={res.previewDataUrl || res.coverUrl}
                                 alt={res.title}
                                 referrerPolicy="no-referrer"
                                 className="h-full w-full object-cover"
                               />
                             ) : (
                               <div className="h-full w-full flex items-center justify-center text-[10px] text-neutral-400">
-                                No img
+                                —
                               </div>
                             )}
                           </div>

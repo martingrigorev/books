@@ -1,10 +1,11 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant sepia (&:where(.sepia, .sepia *));
 
 @layer base {
   :root {
     --font-display: Georgia, "Charter", "Palatino Linotype", "Book Antiqua", Palatino, serif;
-    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Open Sans", Roboto, Arial, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   }
 
@@ -21,6 +22,110 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Sepia (Какао зёрнышко / Cocoa Bean) warm parchment & roasted cocoa palette */
+html.sepia,
+html.sepia body {
+  background-color: #f3e9dc;
+  color: #3a2519;
+}
+
+html.sepia .bg-neutral-50 {
+  background-color: #f3e9dc;
+}
+
+html.sepia .bg-neutral-50\/90 {
+  background-color: rgba(243, 233, 220, 0.92);
+}
+
+html.sepia .bg-neutral-100 {
+  background-color: #eadbc8;
+}
+
+html.sepia .bg-neutral-200\/70 {
+  background-color: rgba(222, 203, 180, 0.75);
+}
+
+html.sepia .bg-white {
+  background-color: #faf3ea;
+}
+
+html.sepia .bg-neutral-900 {
+  background-color: #4a2e20;
+}
+
+html.sepia .hover\:bg-neutral-800:hover {
+  background-color: #3a2217;
+}
+
+html.sepia .hover\:bg-neutral-50:hover {
+  background-color: #f4ebe0;
+}
+
+html.sepia .hover\:bg-neutral-100:hover,
+html.sepia .hover\:bg-neutral-100\/70:hover {
+  background-color: #ede0d0;
+}
+
+html.sepia .hover\:bg-neutral-200\/70:hover {
+  background-color: rgba(222, 203, 180, 0.85);
+}
+
+html.sepia .border-neutral-100 {
+  border-color: #eadccb;
+}
+
+html.sepia .border-neutral-200 {
+  border-color: #decab4;
+}
+
+html.sepia .border-neutral-300 {
+  border-color: #ceb59b;
+}
+
+html.sepia .divide-neutral-100 > :not(:last-child) {
+  border-color: #eadccb;
+}
+
+html.sepia .text-neutral-950 {
+  color: #29170e;
+}
+
+html.sepia .text-neutral-900 {
+  color: #382216;
+}
+
+html.sepia .text-neutral-800 {
+  color: #4a2f21;
+}
+
+html.sepia .text-neutral-700 {
+  color: #5b3c2b;
+}
+
+html.sepia .text-neutral-600 {
+  color: #6f4f3c;
+}
+
+html.sepia .text-neutral-500 {
+  color: #866754;
+}
+
+html.sepia .text-neutral-400 {
+  color: #9f816e;
+}
+
+html.sepia .placeholder\:text-neutral-400::placeholder {
+  color: #a68976;
+}
+
+html.sepia .accent-neutral-900 {
+  accent-color: #5c3a28;
+}
+
+html.sepia .bg-blue-500 {
+  background-color: #6b442e;
 }
 
 .tabular-nums {

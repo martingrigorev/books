@@ -5,6 +5,7 @@ import { translations } from '../i18n.ts';
 import type { Book, Collection, ReadingProgress } from '../types.ts';
 import { getBookProgress } from '../utils/format.ts';
 import { BookCover } from './BookCover.tsx';
+import { ProtectedImage } from './ProtectedImage.tsx';
 
 interface AuthorsViewProps {
   books: Book[];
@@ -199,12 +200,44 @@ interface CollectionsViewProps {
   lang: LanguageCode;
 }
 
-function readImageAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
+async function processCollectionImage(file: File): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(new Error('Failed to read image'));
     reader.readAsDataURL(file);
+  });
+
+  // Resize/re-encode oversized photos or non-standard image MIME types via canvas
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1024;
+      let { naturalWidth: w, naturalHeight: h } = img;
+      if (!w || !h) {
+        resolve(rawDataUrl);
+        return;
+      }
+      if (w > maxDim || h > maxDim) {
+        const scale = maxDim / Math.max(w, h);
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      const keepPng = file.type === 'image/png' || file.type === 'image/webp';
+      const encoded = canvas.toDataURL(keepPng ? 'image/png' : 'image/jpeg', 0.86);
+      resolve(encoded.startsWith('data:image/') ? encoded : rawDataUrl);
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
   });
 }
 
@@ -222,6 +255,7 @@ export function CollectionsView({
   const [description, setDescription] = useState('');
   const [createImageBase64, setCreateImageBase64] = useState<string>('');
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
   const createFileRef = useRef<HTMLInputElement>(null);
 
   const [editingCol, setEditingCol] = useState<Collection | null>(null);
@@ -231,12 +265,15 @@ export function CollectionsView({
   const [editCoverBase64, setEditCoverBase64] = useState<string | undefined>(undefined);
   const [editClearImage, setEditClearImage] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [failedCoverMap, setFailedCoverMap] = useState<Record<string, boolean>>({});
   const editFileRef = useRef<HTMLInputElement>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     setCreating(true);
+    setCreateError('');
     try {
       await onCreateCollection(
         name.trim(),
@@ -247,6 +284,8 @@ export function CollectionsView({
       setDescription('');
       setCreateImageBase64('');
       if (createFileRef.current) createFileRef.current.value = '';
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Failed to create collection');
     } finally {
       setCreating(false);
     }
@@ -259,12 +298,14 @@ export function CollectionsView({
     setEditPreviewUrl(col.coverUrl || '');
     setEditCoverBase64(undefined);
     setEditClearImage(false);
+    setEditError('');
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCol || !editName.trim()) return;
     setSavingEdit(true);
+    setEditError('');
     try {
       await onUpdateCollection(editingCol.id, {
         name: editName.trim(),
@@ -272,7 +313,14 @@ export function CollectionsView({
         ...(editCoverBase64 ? { coverBase64: editCoverBase64 } : {}),
         ...(editClearImage && !editCoverBase64 ? { coverUrl: '' } : {}),
       });
+      setFailedCoverMap((prev) => {
+        const next = { ...prev };
+        delete next[editingCol.id];
+        return next;
+      });
       setEditingCol(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to save collection');
     } finally {
       setSavingEdit(false);
     }
@@ -289,72 +337,75 @@ export function CollectionsView({
 
       <form
         onSubmit={handleCreate}
-        className="rounded-xl bg-white dark:bg-[#1E1E1E] border border-neutral-200 dark:border-neutral-800 p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-end"
+        className="rounded-xl bg-white dark:bg-[#1E1E1E] border border-neutral-200 dark:border-neutral-800 p-4 space-y-3"
       >
-        <div className="flex-1">
-          <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-            {t.catalog.collectionName}
-          </label>
-          <input
-            type="text"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Weekend Reads"
-            className="w-full h-9 px-3 rounded-lg bg-neutral-50 dark:bg-[#141414] border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-900 dark:text-neutral-100"
-          />
+        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+          <div className="flex-1">
+            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+              {t.catalog.collectionName}
+            </label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Weekend Reads"
+              className="w-full h-9 px-3 rounded-lg bg-neutral-50 dark:bg-[#141414] border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-900 dark:text-neutral-100"
+            />
+          </div>
+          <div className="flex-[1.3]">
+            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+              {t.catalog.collectionDesc}
+            </label>
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="..."
+              className="w-full h-9 px-3 rounded-lg bg-neutral-50 dark:bg-[#141414] border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-900 dark:text-neutral-100"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              ref={createFileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const dataUrl = await processCollectionImage(file);
+                setCreateImageBase64(dataUrl);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => createFileRef.current?.click()}
+              title={t.catalog.collectionImage}
+              className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-[#262626] text-xs font-medium text-neutral-700 dark:text-neutral-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              {createImageBase64 ? (
+                <img
+                  src={createImageBase64}
+                  alt=""
+                  className="h-5 w-5 rounded object-cover"
+                />
+              ) : (
+                <ImagePlus className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline">{t.catalog.chooseImage}</span>
+            </button>
+            <button
+              type="submit"
+              disabled={creating || !name.trim()}
+              className="h-9 px-4 rounded-lg bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200 text-white dark:text-neutral-900 text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <FolderPlus className="h-4 w-4" />
+              {t.catalog.create}
+            </button>
+          </div>
         </div>
-        <div className="flex-[1.3]">
-          <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-            {t.catalog.collectionDesc}
-          </label>
-          <input
-            type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="..."
-            className="w-full h-9 px-3 rounded-lg bg-neutral-50 dark:bg-[#141414] border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-900 dark:text-neutral-100"
-          />
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            ref={createFileRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="hidden"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const dataUrl = await readImageAsDataUrl(file);
-              setCreateImageBase64(dataUrl);
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => createFileRef.current?.click()}
-            title={t.catalog.collectionImage}
-            className="h-9 px-3 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-[#262626] text-xs font-medium text-neutral-700 dark:text-neutral-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            {createImageBase64 ? (
-              <img
-                src={createImageBase64}
-                alt=""
-                className="h-5 w-5 rounded object-cover"
-              />
-            ) : (
-              <ImagePlus className="h-4 w-4" />
-            )}
-            <span className="hidden sm:inline">{t.catalog.chooseImage}</span>
-          </button>
-          <button
-            type="submit"
-            disabled={creating || !name.trim()}
-            className="h-9 px-4 rounded-lg bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200 text-white dark:text-neutral-900 text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            <FolderPlus className="h-4 w-4" />
-            {t.catalog.create}
-          </button>
-        </div>
+        {createError && <p className="text-xs text-red-600 dark:text-red-400">{createError}</p>}
       </form>
 
       {collections.length === 0 ? (
@@ -365,6 +416,7 @@ export function CollectionsView({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {collections.map((col) => {
             const colBooks = books.filter((b) => b.collectionIds.includes(col.id));
+            const hasCustomCover = Boolean(col.coverUrl) && !failedCoverMap[`${col.id}:${col.coverUrl}`];
             return (
               <div
                 key={col.id}
@@ -380,21 +432,27 @@ export function CollectionsView({
                       onSelectCollection(col);
                     }
                   }}
-                  className="relative h-32 w-full bg-neutral-100 dark:bg-[#161616] border-b border-neutral-200 dark:border-neutral-800 overflow-hidden cursor-pointer"
+                  className="relative h-36 w-full bg-neutral-100 dark:bg-[#161616] border-b border-neutral-200 dark:border-neutral-800 overflow-hidden cursor-pointer"
                 >
-                  {col.coverUrl ? (
-                    <img
+                  {hasCustomCover && col.coverUrl ? (
+                    <ProtectedImage
                       src={col.coverUrl}
                       alt={col.name}
+                      onFinalError={() =>
+                        setFailedCoverMap((prev) => ({
+                          ...prev,
+                          [`${col.id}:${col.coverUrl}`]: true,
+                        }))
+                      }
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                     />
                   ) : (
-                    <div className="h-full w-full flex items-center justify-center gap-2 px-4">
+                    <div className="h-full w-full flex items-center justify-center gap-2.5 px-4">
                       {colBooks.length > 0 ? (
                         colBooks.slice(0, 4).map((b) => (
                           <div
                             key={b.id}
-                            className="w-14 rounded shadow-xs overflow-hidden border border-neutral-200 dark:border-neutral-700"
+                            className="w-16 rounded-md shadow-sm overflow-hidden border border-neutral-200 dark:border-neutral-700 transition-transform duration-200 group-hover:-translate-y-0.5"
                           >
                             <BookCover book={b} compact />
                           </div>
@@ -497,25 +555,41 @@ export function CollectionsView({
               </label>
               <div className="relative h-36 w-full rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-[#141414] overflow-hidden flex items-center justify-center">
                 {editPreviewUrl ? (
-                  <img
+                  <ProtectedImage
                     src={editPreviewUrl}
                     alt={editName}
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <ImagePlus className="h-7 w-7 text-neutral-400" />
+                  <div className="h-full w-full flex items-center justify-center gap-2 px-4">
+                    {(() => {
+                      const colBooks = books.filter((b) => b.collectionIds.includes(editingCol.id));
+                      return colBooks.length > 0 ? (
+                        colBooks.slice(0, 4).map((b) => (
+                          <div
+                            key={b.id}
+                            className="w-14 rounded overflow-hidden border border-neutral-200 dark:border-neutral-700"
+                          >
+                            <BookCover book={b} compact />
+                          </div>
+                        ))
+                      ) : (
+                        <ImagePlus className="h-7 w-7 text-neutral-400" />
+                      );
+                    })()}
+                  </div>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 <input
                   ref={editFileRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/*"
                   className="hidden"
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const dataUrl = await readImageAsDataUrl(file);
+                    const dataUrl = await processCollectionImage(file);
                     setEditCoverBase64(dataUrl);
                     setEditPreviewUrl(dataUrl);
                     setEditClearImage(false);
@@ -570,6 +644,8 @@ export function CollectionsView({
                 className="w-full px-3 py-2 rounded-lg bg-neutral-50 dark:bg-[#141414] border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-900 dark:text-neutral-100 resize-none"
               />
             </div>
+
+            {editError && <p className="text-xs text-red-600 dark:text-red-400">{editError}</p>}
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button

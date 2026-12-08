@@ -14,6 +14,7 @@ import { WebReader } from './components/WebReader.tsx';
 import type { LanguageCode } from './i18n.ts';
 import { translations } from './i18n.ts';
 import type {
+  AppTheme,
   AuthStatusResponse,
   Book,
   Bookmark,
@@ -26,6 +27,7 @@ import type {
   ServerConfig,
 } from './types.ts';
 import { getAppUiFont } from './utils/appFonts.ts';
+import { setClientAuthToken } from './utils/authToken.ts';
 import { getBookProgress } from './utils/format.ts';
 
 function detectInitialLanguage(): LanguageCode {
@@ -65,8 +67,9 @@ export default function App() {
     return localStorage.getItem('bookheaven_profile_id') || 'profile-alex';
   });
 
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    return localStorage.getItem('bookheaven_theme') === 'dark';
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    const saved = localStorage.getItem('bookheaven_theme');
+    return saved === 'dark' || saved === 'sepia' ? saved : 'light';
   });
 
   const [appFontId, setAppFontId] = useState<string>(() => {
@@ -167,11 +170,21 @@ export default function App() {
   }, [bootstrapAuthAndLibrary]);
 
   useEffect(() => {
+    setClientAuthToken(authToken);
+  }, [authToken]);
+
+  useEffect(() => {
     const root = document.documentElement;
-    if (isDark) root.classList.add('dark');
-    else root.classList.remove('dark');
-    localStorage.setItem('bookheaven_theme', isDark ? 'dark' : 'light');
-  }, [isDark]);
+    root.classList.remove('dark', 'sepia');
+    if (theme === 'dark' || theme === 'sepia') {
+      root.classList.add(theme);
+    }
+    localStorage.setItem('bookheaven_theme', theme);
+  }, [theme]);
+
+  const handleCycleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : prev === 'dark' ? 'sepia' : 'light'));
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('bookheaven_profile_id', activeProfileId);
@@ -308,12 +321,12 @@ export default function App() {
     );
   };
 
-  const handleImportCoverUrl = async (bookId: string, url: string) => {
+  const handleImportCoverUrl = async (bookId: string, url: string, fallbackBase64?: string) => {
     const res = await fetch(`/api/books/${bookId}/import-cover-url`, {
       method: 'POST',
       credentials: 'include',
       headers: authHeaders(),
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, fallbackBase64 }),
     });
     if (!res.ok) return;
     const { book } = (await res.json()) as { book: Book };
@@ -420,7 +433,10 @@ export default function App() {
       headers: authHeaders(),
       body: JSON.stringify({ name, description, coverBase64 }),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(err.error || 'Failed to create collection');
+    }
     const { collection } = (await res.json()) as { collection: Collection };
     setSnapshot((prev) =>
       prev ? { ...prev, collections: [...prev.collections, collection] } : prev
@@ -437,7 +453,10 @@ export default function App() {
       headers: authHeaders(),
       body: JSON.stringify(updates),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(err.error || 'Failed to save collection');
+    }
     const { collection } = (await res.json()) as { collection: Collection };
     setSnapshot((prev) =>
       prev
@@ -680,8 +699,8 @@ export default function App() {
             }
           }}
           onOpenUpload={() => setUploadModalFiles([])}
-          isDark={isDark}
-          onToggleTheme={() => setIsDark((d) => !d)}
+          theme={theme}
+          onCycleTheme={handleCycleTheme}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           desktopPinned={desktopPinned}
           onOpenDesktopSlide={() => setDesktopSlideOpen((o) => !o)}
@@ -784,8 +803,8 @@ export default function App() {
               progress={snapshot.progress}
               activeProfile={activeProfile}
               serverConfig={snapshot.serverConfig}
-              isDark={isDark}
-              onSetTheme={setIsDark}
+              theme={theme}
+              onSetTheme={setTheme}
               lang={lang}
               onSetLang={handleSelectLang}
               appFontId={appFontId}

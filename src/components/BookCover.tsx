@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Book } from '../types.ts';
+import { ProtectedImage } from './ProtectedImage.tsx';
 
 interface BookCoverProps {
   book: Pick<Book, 'title' | 'author' | 'coverUrl' | 'coverAccent' | 'format'>;
@@ -9,6 +10,11 @@ interface BookCoverProps {
 
 export function BookCover({ book, className = '', compact = false }: BookCoverProps) {
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [book.coverUrl]);
+
   const showImage = Boolean(book.coverUrl) && !imgFailed;
   const accent = book.coverAccent || '#1E3A5F';
 
@@ -17,12 +23,12 @@ export function BookCover({ book, className = '', compact = false }: BookCoverPr
       <div
         className={`relative aspect-[3/4] w-full overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${className}`}
       >
-        <img
+        <ProtectedImage
           src={book.coverUrl}
           alt={`${book.title} by ${book.author}`}
           referrerPolicy="no-referrer"
           loading="lazy"
-          onError={() => setImgFailed(true)}
+          onFinalError={() => setImgFailed(true)}
           className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
         />
       </div>

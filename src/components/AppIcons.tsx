@@ -164,6 +164,15 @@ export function IconMoon({ className = 'h-4 w-4', ...props }: IconProps) {
   );
 }
 
+export function IconCocoaBean({ className = 'h-4 w-4', ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M17.5 6.5c2.75 2.75 2.25 7.75-1.25 11.25S7.75 21.75 5 19 2.75 11.25 6.25 7.75 14.75 3.75 17.5 6.5Z" />
+      <path d="M6.75 17.25c2.25-1.5 3.5-3.75 4.5-6.25s2.5-3.5 5-4.25" />
+    </svg>
+  );
+}
+
 export function IconSearch({ className = 'h-4 w-4', ...props }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>

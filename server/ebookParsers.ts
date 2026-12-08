@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import JSZip from 'jszip';
 import type { BookChapter } from '../src/types.ts';
+import { cleanMetadataDescription, cleanSingleLineMetadata, decodeEntities } from './textUtils.ts';
 
 export interface ParsedEbookResult {
   title: string;
@@ -22,19 +23,11 @@ export interface ParsedEbookResult {
 }
 
 function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  return decodeEntities(text);
 }
 
 function stripTags(xml: string): string {
-  return decodeXmlEntities(xml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+  return cleanSingleLineMetadata(xml);
 }
 
 function extractFirstTag(xml: string, tagName: string): string {
@@ -89,7 +82,9 @@ export async function parseFb2Buffer(buffer: Buffer, filename: string): Promise<
   const author = [firstName, middleName, lastName].filter(Boolean).join(' ') || 'Unknown Author';
 
   const annotationBlock = titleInfo.match(/<annotation>([\s\S]*?)<\/annotation>/i)?.[1] || '';
-  const description = annotationBlock ? stripTags(annotationBlock) : `${title} by ${author}.`;
+  const description = annotationBlock
+    ? cleanMetadataDescription(annotationBlock)
+    : `${title} by ${author}.`;
   const language = extractFirstTag(titleInfo, 'lang') || 'en';
   const tags = extractAllTags(titleInfo, 'genre').slice(0, 6);
 
@@ -297,12 +292,12 @@ export function parseMobiBuffer(buffer: Buffer, filename: string): ParsedEbookRe
                 const recLen = rec0.readUInt32BE(pos + 4);
                 if (recLen < 8 || pos + recLen > rec0.length) break;
                 const valBuf = rec0.subarray(pos + 8, pos + recLen);
-                if (recType === 100) author = valBuf.toString('utf-8').trim() || author;
-                else if (recType === 101) publisher = valBuf.toString('utf-8').trim() || publisher;
-                else if (recType === 103) description = stripTags(valBuf.toString('utf-8'));
+                if (recType === 100) author = cleanSingleLineMetadata(valBuf.toString('utf-8')) || author;
+                else if (recType === 101) publisher = cleanSingleLineMetadata(valBuf.toString('utf-8')) || publisher;
+                else if (recType === 103) description = cleanMetadataDescription(valBuf.toString('utf-8'));
                 else if (recType === 104) isbn = valBuf.toString('utf-8').trim();
-                else if (recType === 105) tags.push(valBuf.toString('utf-8').trim());
-                else if (recType === 503) title = valBuf.toString('utf-8').trim() || title;
+                else if (recType === 105) tags.push(cleanSingleLineMetadata(valBuf.toString('utf-8')));
+                else if (recType === 503) title = cleanSingleLineMetadata(valBuf.toString('utf-8')) || title;
                 else if (recType === 201 && valBuf.length >= 4) coverOffset = valBuf.readUInt32BE(0);
                 pos += recLen;
               }

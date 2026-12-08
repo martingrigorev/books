@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import JSZip from 'jszip';
 import type { Book, BookChapter } from '../src/types.ts';
+import { cleanMetadataDescription, cleanSingleLineMetadata, decodeEntities } from './textUtils.ts';
 
 function escapeXml(value: string): string {
   return value
@@ -12,21 +13,13 @@ function escapeXml(value: string): string {
 }
 
 function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  return decodeEntities(text);
 }
 
 function extractTagText(xml: string, tagRegex: RegExp): string {
   const match = xml.match(tagRegex);
   if (!match || !match[1]) return '';
-  return decodeHtmlEntities(match[1].replace(/<[^>]+>/g, '').trim());
+  return cleanSingleLineMetadata(match[1]);
 }
 
 function extractAllTagTexts(xml: string, tagRegex: RegExp): string[] {
@@ -34,7 +27,7 @@ function extractAllTagTexts(xml: string, tagRegex: RegExp): string[] {
   let m: RegExpExecArray | null;
   const regex = new RegExp(tagRegex.source, tagRegex.flags.includes('g') ? tagRegex.flags : `${tagRegex.flags}g`);
   while ((m = regex.exec(xml)) !== null) {
-    const cleaned = decodeHtmlEntities((m[1] || '').replace(/<[^>]+>/g, '').trim());
+    const cleaned = cleanSingleLineMetadata(m[1] || '');
     if (cleaned) results.push(cleaned);
   }
   return results;
@@ -135,7 +128,8 @@ export async function parseEpubBuffer(buffer: Buffer, filename: string): Promise
     const parsedAuthor = extractTagText(opfXml, /<dc:creator[^>]*>([\s\S]*?)<\/dc:creator>/i);
     if (parsedAuthor) author = parsedAuthor;
 
-    description = extractTagText(opfXml, /<dc:description[^>]*>([\s\S]*?)<\/dc:description>/i);
+    const descMatch = opfXml.match(/<dc:description[^>]*>([\s\S]*?)<\/dc:description>/i);
+    description = descMatch?.[1] ? cleanMetadataDescription(descMatch[1]) : '';
     const parsedLang = extractTagText(opfXml, /<dc:language[^>]*>([\s\S]*?)<\/dc:language>/i);
     if (parsedLang) language = parsedLang.slice(0, 8);
 
@@ -156,7 +150,7 @@ export async function parseEpubBuffer(buffer: Buffer, filename: string): Promise
     }
 
     const seriesMatch = opfXml.match(/<meta[^>]+name=["']calibre:series["'][^>]+content=["']([^"']+)["']/i);
-    if (seriesMatch) series = decodeHtmlEntities(seriesMatch[1]);
+    if (seriesMatch) series = cleanSingleLineMetadata(seriesMatch[1]);
     const seriesIdxMatch = opfXml.match(/<meta[^>]+name=["']calibre:series_index["'][^>]+content=["']([^"']+)["']/i);
     if (seriesIdxMatch) {
       const parsedIdx = Number(seriesIdxMatch[1]);
