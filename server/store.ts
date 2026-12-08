@@ -15,10 +15,6 @@ const BOOK_DIR = resolveBookRootDir();
 const FILES_DIR = path.join(BOOK_DIR, 'files');
 const DB_PATH = path.join(BOOK_DIR, 'books-db.json');
 
-const LEGACY_DATA_DIR = path.resolve(process.cwd(), 'data');
-const LEGACY_DB_PATH = path.join(LEGACY_DATA_DIR, 'bookheaven-db.json');
-const LEGACY_FILES_DIR = path.join(LEGACY_DATA_DIR, 'files');
-
 let cachedSnapshot: LibrarySnapshot | null = null;
 
 function ensureDirs(): void {
@@ -27,27 +23,6 @@ function ensureDirs(): void {
   }
   if (!fs.existsSync(FILES_DIR)) {
     fs.mkdirSync(FILES_DIR, { recursive: true });
-  }
-}
-
-function migrateLegacyStorageIfNeeded(): void {
-  ensureDirs();
-  if (fs.existsSync(DB_PATH) || !fs.existsSync(LEGACY_DB_PATH)) {
-    return;
-  }
-  try {
-    fs.copyFileSync(LEGACY_DB_PATH, DB_PATH);
-    if (fs.existsSync(LEGACY_FILES_DIR)) {
-      for (const entry of fs.readdirSync(LEGACY_FILES_DIR)) {
-        const src = path.join(LEGACY_FILES_DIR, entry);
-        const dest = path.join(FILES_DIR, entry);
-        if (fs.statSync(src).isFile() && !fs.existsSync(dest)) {
-          fs.copyFileSync(src, dest);
-        }
-      }
-    }
-  } catch {
-    // Non-fatal migration issue; caller falls back gracefully
   }
 }
 
@@ -76,7 +51,7 @@ export function getSnapshot(): LibrarySnapshot {
     ensureAdminBootstrap(cachedSnapshot);
     return cachedSnapshot;
   }
-  migrateLegacyStorageIfNeeded();
+  ensureDirs();
   if (fs.existsSync(DB_PATH)) {
     try {
       const raw = fs.readFileSync(DB_PATH, 'utf-8');
