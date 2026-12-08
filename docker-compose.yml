@@ -9,10 +9,10 @@ services:
     container_name: books
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3025:3025"
     environment:
       - NODE_ENV=production
-      - PORT=3000
+      - PORT=3025
       - BOOKS_DATA_DIR=/book
     volumes:
       - ./book:/book
