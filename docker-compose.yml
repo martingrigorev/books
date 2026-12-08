@@ -1,0 +1,17 @@
+services:
+  books:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: books
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      BOOKS_DATA_DIR: /book
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+    volumes:
+      - "${BOOKS_HOST_DIR:-./book}:/book"
