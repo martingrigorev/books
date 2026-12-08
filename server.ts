@@ -733,19 +733,24 @@ async function startServer() {
   }
 
   app.get('/api/metadata/search', requireAuth, async (req, res) => {
-    const q = String(req.query.q || '').trim();
-    if (!q) {
+    const rawQ = String(req.query.q || '').trim();
+    if (!rawQ) {
       res.json({ results: [] });
       return;
     }
 
+    const cleanQ = cleanSingleLineMetadata(rawQ).replace(/[_\-:]+/g, ' ').trim();
+    const words = cleanQ.split(/\s+/).filter(Boolean);
+    const titleOnly = words.length > 2 ? words.slice(0, 3).join(' ') : cleanQ;
+    const authorOnly = words.length > 1 ? words[words.length - 1] : cleanQ;
+
     type SearchCandidate = InternetMetadataResult & { thumbUrl?: string };
 
-    const fetchOpenLibrary = async (): Promise<SearchCandidate[]> => {
-      const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=6&fields=key,title,author_name,first_publish_year,publisher,isbn,language,cover_i,subject`;
+    const fetchOpenLibrary = async (queryTerm: string): Promise<SearchCandidate[]> => {
+      const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(queryTerm)}&limit=6&fields=key,title,author_name,first_publish_year,publisher,isbn,language,cover_i,subject`;
       const response = await fetch(url, {
-        headers: { 'User-Agent': 'BooksApp/1.0' },
-        signal: AbortSignal.timeout(9000),
+        headers: { 'User-Agent': 'BooksApp/1.0 (Library Manager)' },
+        signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) return [];
       const data = (await response.json()) as {
@@ -763,7 +768,7 @@ async function startServer() {
       };
       return (data.docs || []).map((doc) => ({
         key: `ol:${doc.key}`,
-        title: cleanSingleLineMetadata(doc.title) || q,
+        title: cleanSingleLineMetadata(doc.title) || queryTerm,
         author: cleanSingleLineMetadata(doc.author_name?.[0]) || 'Unknown Author',
         publishedYear: doc.first_publish_year ? String(doc.first_publish_year) : undefined,
         publisher: cleanSingleLineMetadata(doc.publisher?.[0]) || undefined,
@@ -782,11 +787,11 @@ async function startServer() {
       }));
     };
 
-    const fetchAppleBooks = async (): Promise<SearchCandidate[]> => {
-      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=ebook&limit=6`;
+    const fetchAppleBooks = async (queryTerm: string): Promise<SearchCandidate[]> => {
+      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(queryTerm)}&media=ebook&limit=6`;
       const response = await fetch(url, {
         headers: { 'User-Agent': 'BooksApp/1.0' },
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) return [];
       const data = (await response.json()) as {
@@ -804,7 +809,7 @@ async function startServer() {
         .filter((item) => item.trackName)
         .map((item) => ({
           key: `apple:${item.trackId || item.trackName}`,
-          title: cleanSingleLineMetadata(item.trackName) || q,
+          title: cleanSingleLineMetadata(item.trackName) || queryTerm,
           author: cleanSingleLineMetadata(item.artistName) || 'Unknown Author',
           publishedYear: item.releaseDate ? item.releaseDate.slice(0, 4) : undefined,
           description: cleanMetadataDescription(item.description) || undefined,
@@ -820,19 +825,72 @@ async function startServer() {
         }));
     };
 
+    const fetchGoogleBooks = async (queryTerm: string): Promise<SearchCandidate[]> => {
+      const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(queryTerm)}&maxResults=5`;
+      const response = await fetch(url, {
+        headers: { 'User-Agent': 'BooksApp/1.0' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) return [];
+      const data = (await response.json()) as {
+        items?: Array<{
+          id?: string;
+          volumeInfo?: {
+            title?: string;
+            authors?: string[];
+            publishedDate?: string;
+            publisher?: string;
+            description?: string;
+            categories?: string[];
+            language?: string;
+            industryIdentifiers?: Array<{ type: string; identifier: string }>;
+            imageLinks?: { thumbnail?: string; smallThumbnail?: string };
+          };
+        }>;
+      };
+      return (data.items || []).map((item) => {
+        const info = item.volumeInfo || {};
+        const isbnObj = info.industryIdentifiers?.find((id) => id.type.includes('ISBN'));
+        const thumb = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail;
+        const largeThumb = thumb ? thumb.replace('&edge=curl', '').replace('zoom=1', 'zoom=2') : undefined;
+        return {
+          key: `gbooks:${item.id || info.title}`,
+          title: cleanSingleLineMetadata(info.title) || queryTerm,
+          author: cleanSingleLineMetadata(info.authors?.[0]) || 'Unknown Author',
+          publishedYear: info.publishedDate ? info.publishedDate.slice(0, 4) : undefined,
+          publisher: cleanSingleLineMetadata(info.publisher) || undefined,
+          isbn: isbnObj?.identifier,
+          language: info.language || 'en',
+          description: cleanMetadataDescription(info.description) || undefined,
+          coverUrl: largeThumb,
+          thumbUrl: thumb,
+          subjects: info.categories
+            ?.slice(0, 4)
+            .map((s) => cleanSingleLineMetadata(s))
+            .filter(Boolean),
+        };
+      });
+    };
+
     try {
-      const [appleSettled, olSettled] = await Promise.allSettled([
-        fetchAppleBooks(),
-        fetchOpenLibrary(),
+      // Execute multi-strategy search across Open Library, Apple Books, and Google Books
+      const [r1, r2, r3, r4] = await Promise.allSettled([
+        fetchOpenLibrary(cleanQ),
+        fetchAppleBooks(cleanQ),
+        fetchGoogleBooks(titleOnly),
+        fetchOpenLibrary(authorOnly),
       ]);
 
-      const appleResults = appleSettled.status === 'fulfilled' ? appleSettled.value : [];
-      const olResults = olSettled.status === 'fulfilled' ? olSettled.value : [];
-      const bothFailed = appleSettled.status === 'rejected' && olSettled.status === 'rejected';
+      const list1 = r1.status === 'fulfilled' ? r1.value : [];
+      const list2 = r2.status === 'fulfilled' ? r2.value : [];
+      const list3 = r3.status === 'fulfilled' ? r3.value : [];
+      const list4 = r4.status === 'fulfilled' ? r4.value : [];
+      const allFailed = r1.status === 'rejected' && r2.status === 'rejected' && r3.status === 'rejected';
 
       const merged: SearchCandidate[] = [];
       const seen = new Set<string>();
-      for (const item of [...appleResults, ...olResults]) {
+      for (const item of [...list1, ...list2, ...list3, ...list4]) {
+        if (!item.title) continue;
         const sig = `${item.title.toLowerCase().trim()}|${item.author.toLowerCase().trim()}`;
         if (seen.has(sig)) continue;
         seen.add(sig);
@@ -853,7 +911,7 @@ async function startServer() {
         })
       );
 
-      res.json({ results: withThumbs, offline: bothFailed });
+      res.json({ results: withThumbs, offline: allFailed && withThumbs.length === 0 });
     } catch {
       res.json({ results: [], offline: true });
     }

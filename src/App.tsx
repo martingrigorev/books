@@ -14,7 +14,6 @@ import { WebReader } from './components/WebReader.tsx';
 import type { LanguageCode } from './i18n.ts';
 import { translations } from './i18n.ts';
 import type {
-  AppTheme,
   AuthStatusResponse,
   Book,
   Bookmark,
@@ -67,9 +66,8 @@ export default function App() {
     return localStorage.getItem('bookheaven_profile_id') || 'profile-alex';
   });
 
-  const [theme, setTheme] = useState<AppTheme>(() => {
-    const saved = localStorage.getItem('bookheaven_theme');
-    return saved === 'dark' || saved === 'sepia' ? saved : 'light';
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    return localStorage.getItem('bookheaven_theme') === 'dark';
   });
 
   const [appFontId, setAppFontId] = useState<string>(() => {
@@ -175,16 +173,10 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.remove('dark', 'sepia');
-    if (theme === 'dark' || theme === 'sepia') {
-      root.classList.add(theme);
-    }
-    localStorage.setItem('bookheaven_theme', theme);
-  }, [theme]);
-
-  const handleCycleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : prev === 'dark' ? 'sepia' : 'light'));
-  }, []);
+    if (isDark) root.classList.add('dark');
+    else root.classList.remove('dark');
+    localStorage.setItem('bookheaven_theme', isDark ? 'dark' : 'light');
+  }, [isDark]);
 
   useEffect(() => {
     localStorage.setItem('bookheaven_profile_id', activeProfileId);
@@ -699,8 +691,8 @@ export default function App() {
             }
           }}
           onOpenUpload={() => setUploadModalFiles([])}
-          theme={theme}
-          onCycleTheme={handleCycleTheme}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           desktopPinned={desktopPinned}
           onOpenDesktopSlide={() => setDesktopSlideOpen((o) => !o)}
@@ -803,8 +795,8 @@ export default function App() {
               progress={snapshot.progress}
               activeProfile={activeProfile}
               serverConfig={snapshot.serverConfig}
-              theme={theme}
-              onSetTheme={setTheme}
+              isDark={isDark}
+              onSetTheme={setIsDark}
               lang={lang}
               onSetLang={handleSelectLang}
               appFontId={appFontId}

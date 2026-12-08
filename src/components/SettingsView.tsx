@@ -2,7 +2,7 @@ import { Check, Download, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import type { LanguageCode } from '../i18n.ts';
 import { translations } from '../i18n.ts';
-import type { AppTheme, Book, Profile, ReadingProgress, ServerConfig } from '../types.ts';
+import type { Book, Profile, ReadingProgress, ServerConfig } from '../types.ts';
 import { APP_UI_FONTS } from '../utils/appFonts.ts';
 import { formatDuration } from '../utils/format.ts';
 import { LanguageDropdown } from './LanguageDropdown.tsx';
@@ -12,8 +12,8 @@ interface SettingsViewProps {
   progress: ReadingProgress[];
   activeProfile: Profile;
   serverConfig: ServerConfig;
-  theme: AppTheme;
-  onSetTheme: (theme: AppTheme) => void;
+  isDark: boolean;
+  onSetTheme: (dark: boolean) => void;
   lang: LanguageCode;
   onSetLang: (lang: LanguageCode) => void;
   appFontId: string;
@@ -30,7 +30,7 @@ export function SettingsView({
   progress,
   activeProfile,
   serverConfig,
-  theme,
+  isDark,
   onSetTheme,
   lang,
   onSetLang,
@@ -138,28 +138,29 @@ export function SettingsView({
             <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               {t.settings.themeLabel}
             </div>
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-neutral-100 dark:bg-[#121212] rounded-lg border border-neutral-200 dark:border-neutral-800 w-fit">
-              {([
-                { id: 'light', label: t.settings.light },
-                { id: 'dark', label: t.settings.dark },
-                { id: 'sepia', label: t.settings.sepia },
-              ] as const).map((opt) => {
-                const active = theme === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onSetTheme(opt.id)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-white dark:bg-[#2A2A2A] sepia:bg-[#4A2E20] text-neutral-900 dark:text-neutral-100 sepia:text-[#FAF3EA] shadow-xs'
-                        : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-1 p-1 bg-neutral-100 dark:bg-[#121212] rounded-lg border border-neutral-200 dark:border-neutral-800 w-fit">
+              <button
+                type="button"
+                onClick={() => onSetTheme(false)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  !isDark
+                    ? 'bg-white text-neutral-900 shadow-xs'
+                    : 'text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                {t.settings.light}
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetTheme(true)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  isDark
+                    ? 'bg-[#2A2A2A] text-neutral-100 shadow-xs'
+                    : 'text-neutral-600 hover:text-neutral-900'
+                }`}
+              >
+                {t.settings.dark}
+              </button>
             </div>
           </div>
 

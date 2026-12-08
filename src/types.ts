@@ -1,7 +1,5 @@
 export type BookFormat = 'EPUB' | 'FB2' | 'MOBI' | 'PDF';
 
-export type AppTheme = 'light' | 'dark' | 'sepia';
-
 export type ReadingStatus = 'unread' | 'reading' | 'finished';
 
 export type UserRole = 'admin' | 'user';

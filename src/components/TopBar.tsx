@@ -2,16 +2,15 @@ import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { LanguageCode } from '../i18n.ts';
 import { translations } from '../i18n.ts';
-import type { AppTheme } from '../types.ts';
-import { IconCocoaBean, IconMenu, IconMoon, IconSearch, IconSun, IconUpload } from './AppIcons.tsx';
+import { IconMenu, IconMoon, IconSearch, IconSun, IconUpload } from './AppIcons.tsx';
 
 interface TopBarProps {
   title: string;
   searchQuery: string;
   onSearchChange: (value: string) => void;
   onOpenUpload: () => void;
-  theme: AppTheme;
-  onCycleTheme: () => void;
+  isDark: boolean;
+  onToggleTheme: () => void;
   onOpenMobileNav: () => void;
   desktopPinned: boolean;
   onOpenDesktopSlide: () => void;
@@ -23,8 +22,8 @@ export function TopBar({
   searchQuery,
   onSearchChange,
   onOpenUpload,
-  theme,
-  onCycleTheme,
+  isDark,
+  onToggleTheme,
   onOpenMobileNav,
   desktopPinned,
   onOpenDesktopSlide,
@@ -43,9 +42,6 @@ export function TopBar({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, []);
-
-  const currentThemeLabel =
-    theme === 'light' ? t.settings.light : theme === 'dark' ? t.settings.dark : t.settings.sepia;
 
   return (
     <header className="sticky top-0 z-20 bg-neutral-50/90 dark:bg-[#121212]/90 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 px-3 sm:px-6">
@@ -105,18 +101,12 @@ export function TopBar({
 
           <button
             type="button"
-            onClick={onCycleTheme}
-            aria-label={`${t.topbar.switchTheme}: ${currentThemeLabel}`}
-            title={`${t.topbar.switchTheme}: ${currentThemeLabel}`}
+            onClick={onToggleTheme}
+            aria-label={t.topbar.switchTheme}
+            title={t.topbar.switchTheme}
             className="min-h-[36px] min-w-[36px] sm:h-9 sm:w-9 shrink-0 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#1E1E1E] text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
           >
-            {theme === 'light' ? (
-              <IconSun className="h-4 w-4" />
-            ) : theme === 'dark' ? (
-              <IconMoon className="h-4 w-4" />
-            ) : (
-              <IconCocoaBean className="h-4 w-4" />
-            )}
+            {isDark ? <IconSun className="h-4 w-4" /> : <IconMoon className="h-4 w-4" />}
           </button>
 
           <button
